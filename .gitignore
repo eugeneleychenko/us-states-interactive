@@ -1,0 +1,7 @@
+# Ignore the React app folder - we only need index.html
+states-interactive/
+
+# Common files to ignore
+.DS_Store
+node_modules/
+*.log

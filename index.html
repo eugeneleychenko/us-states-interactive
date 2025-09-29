@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>US Map – Click to Toggle State Names (D3 + us-atlas)</title>
+    <style>
+      html, body {
+        height: 100%;
+      }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen,
+          Ubuntu, Cantarell, "Helvetica Neue", Arial, "Apple Color Emoji",
+          "Segoe UI Emoji", "Segoe UI Symbol", sans-serif;
+        color: #0f172a;
+        background: #f7f7fb;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .wrap {
+        width: min(1000px, 94vw);
+      }
+      h1 {
+        margin: 16px 0 8px;
+        font-size: 18px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0 0 12px;
+        color: #374151;
+        font-size: 13px;
+      }
+      .map {
+        width: 100%;
+        height: auto;
+        display: block;
+        background: white;
+        border-radius: 10px;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.08);
+      }
+      .state {
+        fill: #e9eef5;
+        stroke: #6b7280;
+        stroke-width: 0.75;
+        cursor: pointer;
+        transition: fill 140ms ease;
+      }
+      .state:hover {
+        fill: #d7deea;
+      }
+      .boundaries {
+        fill: none;
+        stroke: #8b93a1;
+        stroke-width: 0.5;
+        pointer-events: none;
+      }
+      .label {
+        fill: #111827;
+        font-size: 10px;
+        text-anchor: middle;
+        pointer-events: none;
+        user-select: none;
+        /* create a halo so labels stay readable on edges */
+        paint-order: stroke;
+        stroke: #ffffff;
+        stroke-width: 2px;
+      }
+      .controls {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin: 6px 0 12px;
+      }
+      .btn {
+        appearance: none;
+        border: 1px solid #c3c7d1;
+        background: #fff;
+        color: #111827;
+        padding: 6px 10px;
+        border-radius: 8px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .btn:hover {
+        background: #f2f4f8;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>Interactive USA Map – click a state to show/hide its name</h1>
+      <p>Accurate state shapes via the official <em>us-atlas</em> TopoJSON and an <em>Albers USA</em> projection.</p>
+      <div class="controls">
+        <button class="btn" id="resetLabels">Hide all labels</button>
+        <span style="font-size:12px;color:#4b5563">Tip: hover shows name; click toggles persistent label.</span>
+      </div>
+      <svg id="map" class="map" viewBox="0 0 975 610" role="img" aria-label="USA map with clickable states">
+        <defs>
+          <!-- subtle ocean background -->
+          <linearGradient id="ocean" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#fdfdff"></stop>
+            <stop offset="100%" stop-color="#f5f7fb"></stop>
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="975" height="610" fill="url(#ocean)"></rect>
+      </svg>
+    </div>
+
+    <!-- D3 + TopoJSON from CDNs -->
+    <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+    <script>
+      (function() {
+        const svg = d3.select('#map');
+        const width = 975;
+        const height = 610;
+
+        const projection = d3.geoAlbersUsa()
+          .translate([width / 2, height / 2])
+          .scale(1300);
+        const path = d3.geoPath(projection);
+
+        // Mapping from FIPS (2-digit) to full state name
+        const stateNameByFips = new Map([
+          ['01', 'Alabama'],
+          ['02', 'Alaska'],
+          ['04', 'Arizona'],
+          ['05', 'Arkansas'],
+          ['06', 'California'],
+          ['08', 'Colorado'],
+          ['09', 'Connecticut'],
+          ['10', 'Delaware'],
+          ['11', 'District of Columbia'],
+          ['12', 'Florida'],
+          ['13', 'Georgia'],
+          ['15', 'Hawaii'],
+          ['16', 'Idaho'],
+          ['17', 'Illinois'],
+          ['18', 'Indiana'],
+          ['19', 'Iowa'],
+          ['20', 'Kansas'],
+          ['21', 'Kentucky'],
+          ['22', 'Louisiana'],
+          ['23', 'Maine'],
+          ['24', 'Maryland'],
+          ['25', 'Massachusetts'],
+          ['26', 'Michigan'],
+          ['27', 'Minnesota'],
+          ['28', 'Mississippi'],
+          ['29', 'Missouri'],
+          ['30', 'Montana'],
+          ['31', 'Nebraska'],
+          ['32', 'Nevada'],
+          ['33', 'New Hampshire'],
+          ['34', 'New Jersey'],
+          ['35', 'New Mexico'],
+          ['36', 'New York'],
+          ['37', 'North Carolina'],
+          ['38', 'North Dakota'],
+          ['39', 'Ohio'],
+          ['40', 'Oklahoma'],
+          ['41', 'Oregon'],
+          ['42', 'Pennsylvania'],
+          ['44', 'Rhode Island'],
+          ['45', 'South Carolina'],
+          ['46', 'South Dakota'],
+          ['47', 'Tennessee'],
+          ['48', 'Texas'],
+          ['49', 'Utah'],
+          ['50', 'Vermont'],
+          ['51', 'Virginia'],
+          ['53', 'Washington'],
+          ['54', 'West Virginia'],
+          ['55', 'Wisconsin'],
+          ['56', 'Wyoming'],
+          ['72', 'Puerto Rico']
+        ]);
+
+        const gStates = svg.append('g');
+        const gLabels = svg.append('g');
+
+        const active = new Set(); // FIPS ids for which labels are visible
+
+        // Fetch official us-atlas states TopoJSON
+        const URL = 'https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json';
+        fetch(URL)
+          .then(r => r.json())
+          .then(us => {
+            const states = topojson.feature(us, us.objects.states).features;
+
+            // Draw states
+            gStates.selectAll('path')
+              .data(states)
+              .join('path')
+              .attr('class', 'state')
+              .attr('d', path)
+              .attr('data-fips', d => String(d.id).padStart(2, '0'))
+              .append('title')
+              .text(d => stateNameByFips.get(String(d.id).padStart(2, '0')) || 'Unknown');
+
+            // Click interaction: toggle label for that state
+            gStates.selectAll('path.state')
+              .on('click', (event, d) => {
+                const fips = String(d.id).padStart(2, '0');
+                const name = stateNameByFips.get(fips);
+                if (!name) return;
+
+                if (active.has(fips)) {
+                  active.delete(fips);
+                  gLabels.select(`text[data-fips="${fips}"]`).remove();
+                } else {
+                  active.add(fips);
+                  const centroid = path.centroid(d);
+                  if (!Number.isFinite(centroid[0]) || !Number.isFinite(centroid[1])) return;
+                  gLabels.append('text')
+                    .attr('class', 'label')
+                    .attr('data-fips', fips)
+                    .attr('x', centroid[0])
+                    .attr('y', centroid[1])
+                    .text(name);
+                }
+              });
+
+            // Optional: draw boundaries mesh for crisp borders
+            const mesh = topojson.mesh(us, us.objects.states, (a, b) => a !== b);
+            svg.append('path')
+              .attr('class', 'boundaries')
+              .attr('d', path(mesh));
+          })
+          .catch(err => {
+            console.error('Failed to load us-atlas states:', err);
+          });
+
+        document.getElementById('resetLabels').addEventListener('click', () => {
+          active.clear();
+          gLabels.selectAll('text').remove();
+        });
+      })();
+    </script>
+  </body>
+  </html>
+
+
